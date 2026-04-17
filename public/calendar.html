@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calendar - System-Med</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Simple Calendar implementation using CSS Grid -->
+</head>
+<body class="bg-gray-100">
+    <div id="navbar-container"></div>
+
+    <div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
+        <h1 class="text-3xl font-bold text-gray-900 mb-6">Medication Calendar</h1>
+
+        <div class="bg-white shadow overflow-hidden sm:rounded-md p-6">
+            <div class="flex justify-between items-center mb-4">
+                <button class="px-4 py-2 bg-gray-200 rounded">&lt; Prev</button>
+                <h2 class="text-xl font-bold" id="currentMonth">Current Month</h2>
+                <button class="px-4 py-2 bg-gray-200 rounded">Next &gt;</button>
+            </div>
+
+            <div class="grid grid-cols-7 gap-1 text-center font-bold mb-2">
+                <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+            </div>
+
+            <div id="calendarGrid" class="grid grid-cols-7 gap-1">
+                <!-- Calendar days will be injected here -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Day Details Modal -->
+    <div id="dayModal" class="fixed z-10 inset-0 overflow-y-auto hidden" aria-labelledby="modal-title" role="dialog" aria-modal="true">
+        <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:block sm:p-0">
+            <div class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity" aria-hidden="true" onclick="closeDayModal()"></div>
+            <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
+            <div class="inline-block align-bottom bg-white rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full">
+                <div class="bg-white px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+                    <h3 class="text-lg leading-6 font-medium text-gray-900 mb-4" id="day-modal-title">Doses for Date</h3>
+                    <div id="day-modal-content" class="space-y-4">
+                        <!-- Content injected dynamically -->
+                    </div>
+                </div>
+                <div class="bg-gray-50 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
+                    <button type="button" onclick="closeDayModal()" class="w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:ml-3 sm:w-auto sm:text-sm">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/js/app.js"></script>
+    <script>
+        let allDoses = [];
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            const user = await requireAuth();
+            renderNavbar(user.name);
+            renderCalendar();
+            loadDosesForCalendar();
+        });
+
+        function renderCalendar() {
+            const today = new Date();
+            document.getElementById('currentMonth').textContent = today.toLocaleString('default', { month: 'long', year: 'numeric' });
+
+            const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
+            const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+
+            const grid = document.getElementById('calendarGrid');
+            let html = '';
+
+            // Empty slots before 1st day
+            for(let i=0; i<firstDay.getDay(); i++) {
+                html += '<div class="h-24 bg-gray-50 border border-gray-100 p-1"></div>';
+            }
+
+            // Days
+            for(let i=1; i<=lastDay.getDate(); i++) {
+                const dateStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
+                const isToday = i === today.getDate() ? 'border-blue-400 border-2' : 'border-gray-200 border';
+                html += `
+                    <div class="h-24 p-1 overflow-y-auto bg-white cursor-pointer hover:bg-gray-50 transition-colors ${isToday}" id="day-${dateStr}" onclick="openDayModal('${dateStr}')">
+                        <div class="text-right text-sm text-gray-500">${i}</div>
+                        <div class="doses-container space-y-1 mt-1"></div>
+                    </div>
+                `;
+            }
+            grid.innerHTML = html;
+        }
+
+        async function loadDosesForCalendar() {
+            toggleLoading(true);
+            const res = await apiCall('/api/doses');
+            toggleLoading(false);
+            if(res.doses) {
+                allDoses = res.doses;
+                const dosesByDate = {};
+
+                res.doses.forEach(dose => {
+                    const date = dose.scheduled_time.split('T')[0];
+                    if (!dosesByDate[date]) dosesByDate[date] = { total: 0, taken: 0, missed: 0 };
+                    dosesByDate[date].total++;
+                    if (dose.status === 'taken') dosesByDate[date].taken++;
+                    if (dose.status === 'missed') dosesByDate[date].missed++;
+
+                    const dayEl = document.getElementById(`day-${date}`);
+                    if(dayEl) {
+                        const container = dayEl.querySelector('.doses-container');
+                        const statusClass = dose.status === 'taken' ? 'line-through text-gray-500 opacity-60' : 'text-gray-900 font-medium';
+                        container.innerHTML += `
+                            <div class="text-xs p-1 rounded shadow-sm ${statusClass} truncate" style="background-color: ${dose.medication_color || '#3b82f6'}33; border-left: 3px solid ${dose.medication_color || '#3b82f6'}">
+                                ${new Date(dose.scheduled_time).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})} - ${dose.medication_name}
+                            </div>
+                        `;
+                    }
+                });
+
+                // Apply background colors based on adherence
+                for (const [date, stats] of Object.entries(dosesByDate)) {
+                    const dayEl = document.getElementById(`day-${date}`);
+                    if (dayEl) {
+                        // Compare with today to not color future days red if pending
+                        const isPast = new Date(date) < new Date(new Date().toDateString());
+
+                        if (stats.taken === stats.total && stats.total > 0) {
+                            dayEl.classList.remove('bg-white');
+                            dayEl.classList.add('bg-green-50');
+                        } else if (isPast && (stats.missed > 0 || stats.taken < stats.total)) {
+                            dayEl.classList.remove('bg-white');
+                            dayEl.classList.add('bg-red-50');
+                        } else if (stats.total > 0) {
+                             dayEl.classList.remove('bg-white');
+                             dayEl.classList.add('bg-yellow-50');
+                        }
+                    }
+                }
+            }
+        }
+
+        function openDayModal(dateStr) {
+            const dateDoses = allDoses.filter(d => d.scheduled_time.startsWith(dateStr));
+            document.getElementById('day-modal-title').textContent = `Doses for ${new Date(dateStr).toLocaleDateString()}`;
+
+            const content = document.getElementById('day-modal-content');
+            if (dateDoses.length === 0) {
+                content.innerHTML = '<p class="text-gray-500 text-center py-4">No doses scheduled for this day.</p>';
+            } else {
+                let html = '<div class="divide-y divide-gray-200">';
+                dateDoses.forEach(dose => {
+                    const statusColor = dose.status === 'taken' ? 'text-green-600' : (dose.status === 'missed' ? 'text-red-600' : 'text-yellow-600');
+                    html += `
+                        <div class="py-3 flex justify-between items-center">
+                            <div class="flex items-center">
+                                <div class="w-3 h-3 rounded-full mr-3" style="background-color: ${dose.medication_color || '#3b82f6'}"></div>
+                                <div>
+                                    <p class="text-sm font-medium text-gray-900">${dose.medication_name} (${dose.dosage})</p>
+                                    <p class="text-xs text-gray-500">${new Date(dose.scheduled_time).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</p>
+                                </div>
+                            </div>
+                            <span class="text-xs font-semibold uppercase ${statusColor}">${dose.status}</span>
+                        </div>
+                    `;
+                });
+                html += '</div>';
+                content.innerHTML = html;
+            }
+
+            document.getElementById('dayModal').classList.remove('hidden');
+        }
+
+        function closeDayModal() {
+            document.getElementById('dayModal').classList.add('hidden');
+        }
+    </script>
+</body>
+</html>

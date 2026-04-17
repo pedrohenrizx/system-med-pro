@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reports - System-Med</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Include html2pdf for PDF generation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+</head>
+<body class="bg-gray-100">
+    <div id="navbar-container"></div>
+
+    <div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
+        <div class="flex justify-between items-center mb-6">
+            <h1 class="text-3xl font-bold text-gray-900">Adherence Reports</h1>
+            <button onclick="downloadPDF()" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">Download PDF</button>
+        </div>
+
+        <div id="report-content" class="space-y-6">
+            <div class="bg-white shadow sm:rounded-md p-6">
+                <h2 class="text-xl font-bold mb-4">Overall Progress</h2>
+                <div class="w-full max-w-2xl mx-auto">
+                    <canvas id="adherenceChart"></canvas>
+                </div>
+            </div>
+
+            <div class="bg-white shadow sm:rounded-md p-6">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-xl font-bold">Medication History</h2>
+                    <select id="sortSelect" onchange="renderTable()" class="border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm">
+                        <option value="date_desc">Date (Newest First)</option>
+                        <option value="date_asc">Date (Oldest First)</option>
+                        <option value="med_asc">Medication (A-Z)</option>
+                        <option value="status">Status</option>
+                    </select>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Medication</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="historyTableBody" class="bg-white divide-y divide-gray-200">
+                            <!-- Data -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/js/app.js"></script>
+    <script>
+        let allDoses = [];
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            const user = await requireAuth();
+            renderNavbar(user.name);
+            loadReportData();
+        });
+
+        function renderTable() {
+            const sortBy = document.getElementById('sortSelect').value;
+            let sortedDoses = [...allDoses];
+
+            if (sortBy === 'date_desc') {
+                sortedDoses.sort((a, b) => new Date(b.scheduled_time) - new Date(a.scheduled_time));
+            } else if (sortBy === 'date_asc') {
+                sortedDoses.sort((a, b) => new Date(a.scheduled_time) - new Date(b.scheduled_time));
+            } else if (sortBy === 'med_asc') {
+                sortedDoses.sort((a, b) => a.medication_name.localeCompare(b.medication_name));
+            } else if (sortBy === 'status') {
+                sortedDoses.sort((a, b) => a.status.localeCompare(b.status));
+            }
+
+            let tableHtml = '';
+            sortedDoses.forEach(dose => {
+                const statusClass = dose.status === 'taken' ? 'text-green-600' : (dose.status === 'missed' ? 'text-red-600' : 'text-yellow-600');
+                tableHtml += `
+                    <tr>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${new Date(dose.scheduled_time).toLocaleString()}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${dose.medication_name} (${dose.dosage})</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm ${statusClass} font-semibold capitalize">${dose.status}</td>
+                    </tr>
+                `;
+            });
+            document.getElementById('historyTableBody').innerHTML = tableHtml;
+        }
+
+        async function loadReportData() {
+            toggleLoading(true);
+            const res = await apiCall('/api/doses');
+            toggleLoading(false);
+            if(res.doses) {
+                allDoses = res.doses;
+                renderTable();
+
+                // Prepare Chart Data
+                let taken = 0, missed = 0, pending = 0;
+
+                res.doses.forEach(dose => {
+                    if(dose.status === 'taken') taken++;
+                    else if(dose.status === 'missed') missed++;
+                    else pending++;
+                });
+
+                const ctx = document.getElementById('adherenceChart').getContext('2d');
+                new Chart(ctx, {
+                    type: 'doughnut',
+                    data: {
+                        labels: ['Taken', 'Missed', 'Pending'],
+                        datasets: [{
+                            data: [taken, missed, pending],
+                            backgroundColor: ['#10B981', '#EF4444', '#F59E0B'],
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        plugins: {
+                            legend: { position: 'bottom' }
+                        }
+                    }
+                });
+            }
+        }
+
+        function downloadPDF() {
+            const element = document.getElementById('report-content');
+            const opt = {
+                margin:       1,
+                filename:     'system-med-report.pdf',
+                image:        { type: 'jpeg', quality: 0.98 },
+                html2canvas:  { scale: 2 },
+                jsPDF:        { unit: 'in', format: 'letter', orientation: 'portrait' }
+            };
+            html2pdf().set(opt).from(element).save();
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - System-Med</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100">
+    <div id="navbar-container"></div>
+
+    <div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
+        <h1 class="text-3xl font-bold text-gray-900 mb-6">Dashboard</h1>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <!-- Today's Doses -->
+            <div class="bg-white p-6 rounded-lg shadow">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-xl font-semibold">Today's Doses</h2>
+                    <button id="takeAllBtn" onclick="takeAllDoses()" class="hidden bg-green-600 text-white px-3 py-1 text-sm rounded hover:bg-green-700">Take All Pending</button>
+                </div>
+                <div id="dosesList" class="space-y-4">
+                    <p class="text-gray-500">Loading doses...</p>
+                </div>
+            </div>
+
+            <!-- Quick Stats -->
+            <div class="bg-white p-6 rounded-lg shadow">
+                <h2 class="text-xl font-semibold mb-4">Overview</h2>
+
+                <div class="mb-6">
+                    <div class="flex justify-between items-center mb-1">
+                        <span class="text-sm font-medium text-gray-700">Daily Adherence Progress</span>
+                        <span class="text-sm font-medium text-blue-600" id="progress-text">0/0 Taken</span>
+                    </div>
+                    <div class="w-full bg-gray-200 rounded-full h-2.5">
+                        <div class="bg-blue-600 h-2.5 rounded-full transition-all duration-500" id="progress-bar" style="width: 0%"></div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-4">
+                    <div class="bg-blue-50 p-4 rounded text-center">
+                        <span class="block text-2xl font-bold text-blue-600" id="stat-meds">0</span>
+                        <span class="text-sm text-gray-600">Active Medications</span>
+                    </div>
+                    <div class="bg-green-50 p-4 rounded text-center">
+                        <span class="block text-2xl font-bold text-green-600" id="stat-taken">0%</span>
+                        <span class="text-sm text-gray-600">Overall Rate</span>
+                    </div>
+                </div>
+                <div class="mt-6 text-center">
+                    <a href="/medications.html" class="inline-block bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">Manage Medications</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/js/app.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', async () => {
+            const user = await requireAuth();
+            renderNavbar(user.name);
+            loadDashboardData();
+        });
+
+        async function loadDashboardData() {
+            // In a real app, you'd filter doses by today's date
+            const resDoses = await apiCall('/api/doses');
+            const resMeds = await apiCall('/api/medications');
+
+            if (resMeds.medications) {
+                document.getElementById('stat-meds').textContent = resMeds.medications.length;
+            }
+
+            const dosesList = document.getElementById('dosesList');
+            if (resDoses.doses && resDoses.doses.length > 0) {
+                // Filter for 'pending' or 'today' logic here. Simply displaying all for demo.
+                let html = '';
+                let takenCount = 0;
+                resDoses.doses.forEach(dose => {
+                    if(dose.status === 'taken') takenCount++;
+                    const statusColor = dose.status === 'taken' ? 'bg-green-100 text-green-800' : (dose.status === 'missed' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800');
+                    html += `
+                        <div class="border-l-4 p-4 bg-gray-50 flex justify-between items-center" style="border-color: ${dose.medication_color || '#3b82f6'}">
+                            <div>
+                                <h3 class="font-bold">${dose.medication_name}</h3>
+                                <p class="text-sm text-gray-600">${dose.dosage} at ${new Date(dose.scheduled_time).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</p>
+                            </div>
+                            <div class="flex items-center space-x-2">
+                                <span class="px-2 py-1 text-xs font-semibold rounded-full ${statusColor}">${dose.status}</span>
+                                ${dose.status === 'pending' ? `
+                                    <button onclick="updateDoseStatus(${dose.id}, 'taken')" class="text-green-600 hover:text-green-800 p-1 bg-green-50 rounded" title="Mark Taken">✓</button>
+                                    <button onclick="updateDoseStatus(${dose.id}, 'missed')" class="text-red-600 hover:text-red-800 p-1 bg-red-50 rounded" title="Mark Missed">✗</button>
+                                ` : `
+                                    <button onclick="revertDose(${dose.id})" class="text-gray-500 hover:text-gray-800 p-1 bg-gray-200 rounded text-xs" title="Undo">↩ Undo</button>
+                                `}
+                            </div>
+                        </div>
+                    `;
+                });
+                dosesList.innerHTML = html;
+
+                const hasPending = resDoses.doses.some(d => d.status === 'pending');
+                const takeAllBtn = document.getElementById('takeAllBtn');
+                if(hasPending) {
+                    takeAllBtn.classList.remove('hidden');
+                } else {
+                    takeAllBtn.classList.add('hidden');
+                }
+
+                if (resDoses.doses.length > 0) {
+                     document.getElementById('stat-taken').textContent = Math.round((takenCount / resDoses.doses.length) * 100) + '%';
+                }
+
+                // Update progress bar
+                const progressPct = resDoses.doses.length > 0 ? (takenCount / resDoses.doses.length) * 100 : 0;
+                document.getElementById('progress-bar').style.width = `${progressPct}%`;
+                document.getElementById('progress-text').textContent = `${takenCount}/${resDoses.doses.length} Taken`;
+
+            } else {
+                dosesList.innerHTML = '<p class="text-gray-500">No doses scheduled for today.</p>';
+                document.getElementById('progress-bar').style.width = '0%';
+                document.getElementById('progress-text').textContent = '0/0 Taken';
+            }
+        }
+
+        async function updateDoseStatus(id, status) {
+            toggleLoading(true);
+            await apiCall(`/api/doses/${id}/status`, 'PUT', { status });
+            toggleLoading(false);
+            loadDashboardData();
+        }
+
+        async function revertDose(id) {
+            toggleLoading(true);
+            await apiCall(`/api/doses/${id}/revert`, 'PUT');
+            toggleLoading(false);
+            loadDashboardData();
+        }
+
+        async function takeAllDoses() {
+            if(confirm("Are you sure you want to mark all pending doses for today as taken?")) {
+                toggleLoading(true);
+                const res = await apiCall('/api/doses/bulk-take', 'POST');
+                toggleLoading(false);
+                if(!res.error) {
+                    showToast(res.message);
+                    loadDashboardData();
+                }
+            }
+        }
+    </script>
+</body>
+</html>
